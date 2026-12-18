@@ -2,12 +2,24 @@
   "rules": {
     "rooms": {
       ".read": true,
-      ".write": true,
-      ".indexOn": ["createdAt"]
+      ".indexOn": ["createdAt"],
+      "$roomId": {
+        ".write": "$roomId.matches(/^[0-9]{6}$/) && (newData.exists() || !data.child('players').exists() || (data.child('createdAt').isNumber() && data.child('createdAt').val() < now - 604800000))",
+        ".validate": "newData.hasChildren(['status']) && newData.child('status').isString() && (newData.child('status').val() == 'waiting' || newData.child('status').val() == 'taxing' || newData.child('status').val() == 'tax_result' || newData.child('status').val() == 'playing' || newData.child('status').val() == 'round_over')",
+        "players": {
+          "$playerName": {
+            ".validate": "$playerName.length >= 1 && $playerName.length <= 20"
+          }
+        }
+      }
     },
     "history": {
       ".read": true,
-      ".write": true
+      ".indexOn": ["timestamp"],
+      "$recordId": {
+        ".write": "!data.exists()",
+        ".validate": "newData.hasChildren(['roomCode', 'initialRanks', 'finalRanks', 'timestamp']) && newData.child('roomCode').isString() && newData.child('roomCode').val().matches(/^[0-9]{6}$/) && newData.child('timestamp').isNumber()"
+      }
     },
     ".read": false,
     ".write": false

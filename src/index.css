@@ -1,21 +1,21 @@
 @import "./styles/theme.css";
-@import "./styles/base.css";
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css');
-@import url('https://fonts.googleapis.com/css2?family=MedievalSharp&display=swap');
 
 :root {
   color-scheme: dark;
-  
-  
-  
-  
-  
-  
-  
-  
-  
   --font-family: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto, 'Helvetica Neue', 'Segoe UI', 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', sans-serif;
   --font-title: 'MedievalSharp', serif;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
 
 * {
@@ -174,7 +174,7 @@ h1, h2, h3 {
 }
 
 .opponent-avatar.is-me {
-  background-color: rgba(139, 92, 246, 0.25);
+  background-color: color-mix(in srgb, var(--primary) 20%, transparent);
 }
 
 .opponent-avatar.current-turn {
@@ -330,7 +330,7 @@ h1, h2, h3 {
 
 .player-item.ready {
   border-color: var(--primary);
-  background-color: rgba(139, 92, 246, 0.1);
+  background-color: var(--brand-tint);
 }
 
 .player-name {
@@ -384,6 +384,10 @@ h1, h2, h3 {
 .playing-card {
   width: 80px;
   height: 120px;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
   border-radius: 8px;
   background-color: var(--card);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -724,7 +728,32 @@ h1, h2, h3 {
 }
 
 /* Toggle Switch */
+.auto-pass-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  cursor: pointer;
+  user-select: none;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.5rem;
+}
+.auto-pass-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+.auto-pass-input:focus-visible + .toggle-switch {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
 .toggle-switch {
+  display: inline-block;
   width: 40px;
   height: 22px;
   background-color: var(--border);
@@ -736,6 +765,7 @@ h1, h2, h3 {
   background-color: var(--primary);
 }
 .toggle-knob {
+  display: block;
   width: 18px;
   height: 18px;
   background-color: white;
@@ -748,4 +778,12 @@ h1, h2, h3 {
 }
 .toggle-switch.active .toggle-knob {
   transform: translateX(18px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

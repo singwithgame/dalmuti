@@ -25,6 +25,7 @@
 
   /* === Status Colors === */
   --destructive: #ff5b4f;
+  --destructive-tint: rgba(255, 91, 79, 0.12);
   --destructive-foreground: #ffffff;
   --success: #0a72ef;
   --success-foreground: #ffffff;
@@ -136,6 +137,7 @@
 
   /* Status */
   --destructive: #c64545;
+  --destructive-tint: rgba(198, 69, 69, 0.16);
   --destructive-foreground: #ffffff;
   --success: #5db872;
   --success-foreground: #ffffff;

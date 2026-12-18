@@ -1,89 +1,110 @@
-# 웹 달무티 (Web Dalmuti) - Fan Made 👑
+# 웹 달무티 (Web Dalmuti) 👑
 
 [![Play Game](https://img.shields.io/badge/Play-Dalmuti_Web-cc785c?style=for-the-badge&logo=firebase)](https://singwithgame.github.io/dalmuti/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
 
-인기 보드게임 **'달무티(The Great Dalmuti)'**를 모바일과 PC 웹 브라우저 환경에서 쾌적하게 즐길 수 있도록 구현한 **팬 메이드(Fan-made)** 웹 애플리케이션입니다.
+인기 보드게임 **'달무티(The Great Dalmuti)'**를 모바일과 PC 웹 브라우저에서 쾌적하게 즐길 수 있도록 구현한 실시간 멀티플레이 웹 애플리케이션입니다.
 
 ## 🚀 개발 배경
 
-오프라인에서 왁자지껄하게 즐기던 달무티의 재미를, 친구들과 언제 어디서나 웹 브라우저를 통해 실시간으로 즐기기 위해 시작되었습니다.
-
-본 프로젝트는 **Google DeepMind의 Agentic AI 코딩 어시스턴트인 'Antigravity'와 사용자가 함께 페어 프로그래밍(Pair Programming)하며 기획부터 디자인, 핵심 로직, 버그 픽스까지 100% 공동 개발**한 뜻깊은 결과물입니다. AI와 인간의 유쾌한 티키타카를 통해 탄생한 게임입니다! 🤖👨‍💻
+오프라인에서 즐기던 달무티의 재미를 친구들과 언제 어디서나 웹 브라우저로 실시간 플레이하기 위해 시작되었습니다.  
+본 프로젝트는 **Google DeepMind의 Agentic AI 코딩 어시스턴트 'Antigravity'와 사용자가 페어 프로그래밍(Pair Programming)**으로 기획·디자인·로직·보안 감사까지 함께 개발한 오픈소스 프로젝트입니다.
 
 ## ✨ 주요 기능
 
-- **실시간 멀티플레이**: Firebase Realtime Database를 활용하여 4~8인의 플레이어가 지연 없는 실시간 카드 배틀을 즐길 수 있습니다.
-- **자동화된 세금 징수**: 매 라운드 시작 전 복잡할 수 있는 '왕과 노예 간의 세금 교환(카드 하사 및 상납)' 과정을 직관적인 UI로 자동화했습니다.
-- **혁명 / 대혁명 시스템**: 조커(어릿광대) 2장을 통한 짜릿한 혁명(세금 징수 무효화) 및 노예의 대혁명(계급 완전 역전) 시스템을 완벽히 지원합니다.
-- **모바일 최적화 UX**: 한 손으로도 쾌적하게 패를 확인하고 카드를 낼 수 있도록 모바일 터치 친화적인 반응형 인터페이스를 구성했습니다.
-- **실수 방지 시스템**: 동시다발적 터치나 턴 꼬임을 방지하는 자가 치유(Self-healing) 로직 및 액션 컨펌 창을 적용했습니다.
-- **전적 및 랭크 변동 기록 (Game History)**: 매 라운드의 순위 변동 이력(예: 평민 ➔ 귀족)과 과거 게임 결과들을 기록하고 열람할 수 있는 명예의 전당 기능이 제공됩니다.
+- **실시간 멀티플레이 (4~8인)**: Firebase Realtime Database 트랜잭션 기반으로 정원 초과나 방 코드 충돌 없이 안정적인 실시간 게임 진행을 지원합니다.
+- **첫 라운드 무작위 자리 배치**: 첫 게임 시작 시 암호학적 난수(`crypto.getRandomValues`) 기반 셔플로 공정한 시작 순서를 배정합니다.
+- **비공개 세금 징수 & 혁명/대혁명**: 왕↔노예, 귀족↔평민 간 카드 교환을 자동화하고 당사자만 교환 내역을 확인할 수 있습니다. 조커(어릿광대) 2장 보유 시 혁명/대혁명 발동과 방장의 지연 강제 진행을 지원합니다.
+- **편의성 & 안정성**: 트릭 단위 자동 패스 스위치, 중도 퇴장 시 방장 권한 자동 위임 및 턴 복구, 동일 브라우저 세션 토큰 기반 재접속을 지원합니다.
+- **경량화된 모바일 UX & 접근성**: 전체 카드 일러스트를 WebP(~550KB)로 최적화했으며, 키보드 포커스·스크린 리더·`prefers-reduced-motion`을 지원합니다.
+- **게임 기록 조회 (Game History)**: 라운드별 시작 계급, 세금 교환(하사/상납 카드 포함), 혁명 여부, 최종 순위를 서버 측 페이지네이션으로 조회하고 클립보드로 복사할 수 있습니다.
 
 ## 🛠️ 기술 스택
 
-- **Frontend**: React (Vite), HTML5, CSS3 (Vanilla CSS)
-- **Backend/Database**: Firebase Realtime Database
-- **AI Pair Programmer**: Google DeepMind 'Antigravity'
+- **Frontend**: React 19, Vite 8, Vanilla CSS
+- **Database**: Firebase Realtime Database
+- **Linting**: oxlint
+- **Deployment**: GitHub Actions → GitHub Pages
 
 ## 🎲 게임 방법
 
-1. 방장이 방을 생성하고 코드를 친구들에게 공유합니다.
-2. 4명~8명의 플레이어가 방에 입장하여 [준비 완료]를 누릅니다.
-3. 방장이 게임을 시작하면 무작위로 카드가 분배되고 첫 게임이 시작됩니다.
-4. 라운드 종료 시 카드를 먼저 모두 소진한 순서대로 새로운 계급(왕 -> 귀족 -> 상인 -> 평민 -> 노예)이 부여됩니다.
-5. 다음 라운드부터는 철저한 계급 사회가 시작됩니다! (세금 징수, 먼저 턴 시작 등)
+1. 방장이 비밀번호를 입력해 6자리 방 코드를 생성하고 친구들에게 공유합니다.
+2. 4~8명의 플레이어가 입장하여 **[준비 완료]**를 누릅니다.
+3. 첫 라운드는 무작위 자리 순서로 시작되며, 손패를 먼저 모두 소진한 순서대로 다음 라운드 계급(👑 왕 → 💎 귀족 → 💰 상인 → 🌾 평민 → ⛏️ 노예)이 결정됩니다.
+4. 두 번째 라운드부터 세금 교환 및 혁명/대혁명 규칙이 적용됩니다.
 
 > **"Das Leben ist ungerecht" (인생은 불공평하다)**
-> 
-> 부디 대달무티의 영광이 당신과 함께하기를! 👑
 
 ---
 
 ## 💻 나만의 서버 구축하기 (Self-Hosting Guide)
 
-이 프로젝트는 서버 구축이 매우 간단합니다. 누구나 코드를 클론(Clone) 또는 포크(Fork)하여 본인만의 파이어베이스(Firebase) 데이터베이스와 연동해 사설 달무티 방을 구축할 수 있습니다! 
+누구나 저장소를 클론(Clone) 또는 포크(Fork)하여 자신의 Firebase Realtime Database와 연동해 독립된 달무티 서버를 운영할 수 있습니다.
 
-### 1단계: Firebase 프로젝트 설정
-1. [Firebase Console](https://console.firebase.google.com/)에 접속하여 새 프로젝트를 생성합니다.
-2. **Realtime Database**를 활성화하고, 적절한 서버 위치(예: `asia-northeast3`)를 선택합니다.
-3. 데이터베이스 **규칙(Rules)** 탭으로 이동하여, 이 저장소에 있는 `database.rules.json`의 내용을 그대로 복사하여 붙여넣고 게시(Publish)합니다.
-4. 프로젝트 개요에서 **웹 앱(`</>`)** 아이콘을 클릭해 앱을 추가하고, 발급받은 **Firebase 구성 객체(Config)**를 확인합니다.
+### 1단계: Firebase 프로젝트 및 규칙 설정
 
-### 2단계: 코드 가져오기 및 환경 변수 설정
+1. [Firebase Console](https://console.firebase.google.com/)에서 새 프로젝트를 생성합니다.
+2. **빌드 > Realtime Database**를 생성합니다 (예: `asia-southeast1` 등 가까운 리전 선택).
+3. **규칙(Rules)** 탭에 이 저장소의 [`database.rules.json`](database.rules.json) 내용을 복사해 게시하거나 Firebase CLI로 배포합니다:
+   ```bash
+   npx firebase-tools deploy --only database --project <YOUR_PROJECT_ID>
+   ```
+   - `rooms/$roomId`: 6자리 숫자 방 코드 검증, 유효 상태 검증, 활성 방 무단 삭제 방지
+   - `history/$recordId`: 기존 기록 덮어쓰기·삭제가 불가능한 **Append-only** 정책 및 `timestamp` 인덱싱
+4. **프로젝트 설정 > 일반 > 내 앱**에서 웹 앱(`</>`)을 등록하고 Firebase 구성 값을 확인합니다.
+
+### 2단계: 저장소 복제 및 환경 변수 설정
+
 ```bash
-# 1. 저장소 클론 및 폴더 이동
+# 1. 저장소 클론
 git clone https://github.com/singwithgame/dalmuti.git
 cd dalmuti
 
-# 2. 패키지 설치
+# 2. 의존성 설치
 npm install
+
+# 3. 환경 변수 템플릿 복사
+cp .env.example .env
 ```
 
-3. 프로젝트 최상단(루트)에 `.env` 파일을 생성하고 1단계에서 확인한 Firebase 설정값들을 아래 형식에 맞게 입력합니다:
+`.env` 파일을 열어 본인의 Firebase 정보와 비밀번호를 입력합니다 (`.env`는 `.gitignore`에 포함되어 Git에 커밋되지 않습니다):
+
 ```env
-VITE_FIREBASE_API_KEY=당신의_API_KEY
-VITE_FIREBASE_AUTH_DOMAIN=당신의_PROJECT_ID.firebaseapp.com
-VITE_FIREBASE_DATABASE_URL=https://당신의_DATABASE_NAME.firebaseio.com
-VITE_FIREBASE_PROJECT_ID=당신의_PROJECT_ID
-VITE_FIREBASE_STORAGE_BUCKET=당신의_PROJECT_ID.appspot.com
-VITE_FIREBASE_MESSAGING_SENDER_ID=당신의_SENDER_ID
-VITE_FIREBASE_APP_ID=당신의_APP_ID
+VITE_FIREBASE_API_KEY=your_firebase_api_key
+VITE_FIREBASE_AUTH_DOMAIN=your_project_id.firebaseapp.com
+VITE_FIREBASE_DATABASE_URL=https://your_database_name.asia-southeast1.firebasedatabase.app
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project_id.firebasestorage.app
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+VITE_ROOM_PASSWORD=your_custom_password
 ```
 
-### 3단계: 로컬 테스트 및 웹 배포
+### 3단계: 로컬 실행, 검증 및 배포
+
 ```bash
-# 개발 모드로 실행 (http://localhost:5173 에서 확인)
+# 개발 서버 실행 (http://localhost:5173)
 npm run dev
 
-# 실제 배포용 파일 생성
+# 코드 린트 검사
+npm run lint
+
+# 프로덕션 빌드 (dist/ 생성)
 npm run build
 ```
-빌드가 완료되면 생성된 `dist` 폴더를 GitHub Pages, Vercel, Netlify, 혹은 Firebase Hosting 등에 올려 전 세계 사람들과 즐기시면 됩니다!
+
+#### GitHub Pages 자동 배포
+이 저장소를 Fork한 뒤 **Settings > Secrets and variables > Actions**에 위 `.env`의 8개 키(`VITE_FIREBASE_*` 7개 + `VITE_ROOM_PASSWORD`)를 등록하고, **Settings > Pages** 소스를 **GitHub Actions**로 지정하면 `main` 브랜치 푸시 시 자동으로 린트·빌드·배포됩니다.  
+*(저장소 이름이 `dalmuti`가 아닌 경우 [`vite.config.js`](vite.config.js)의 `base` 경로를 `/<저장소이름>/`으로 변경해주세요.)*
+
+### 🔒 보안 참고 사항
+- 본 앱은 지인 간 간편 입장을 우선하여 별도 회원가입 없이 동작합니다. `VITE_ROOM_PASSWORD`는 프런트엔드 편의용 잠금장치이며, 클라이언트 번들에 포함되므로 민감한 개인 비밀번호를 재사용하지 마세요.
+- 불특정 다수에게 공개 운영하며 상대방 손패 열람까지 원천 차단하려면 Firebase Console에서 **Authentication(익명 로그인)**을 활성화하고, 손패 경로를 사용자 UID별로 분리하는 것을 권장합니다.
 
 ---
 
-## 📄 License & Disclaimer
+## 📄 라이선스 및 저작권 안내 (License & Disclaimer)
 
-- **Source Code (오픈소스 라이선스)**: 본 프로젝트의 모든 **소스 코드**는 [MIT License](LICENSE) 하에 배포됩니다. 누구나 자유롭게 코드를 활용, 수정, 재배포, 포크(Fork)하여 사용할 수 있습니다.
-- **Game Concept (게임 규칙 및 상표)**: 이 프로젝트는 보드게임 '달무티(The Great Dalmuti)'의 규칙을 기반으로 만들어진 비상업적 팬 메이드(Fan-made) 작품입니다. 달무티의 원작 아이디어, 명칭, 규칙 등 고유한 게임 콘셉트에 대한 권리는 **Richard Garfield** 및 원작 퍼블리셔(Amigo 등)에게 있습니다. 이 코드를 기반으로 영리/상업적 서비스를 운영할 경우 원작자의 저작권을 침해할 소지가 있으니 유의하시기 바랍니다.
-- **Assets (아트 자원)**: 게임 내에 사용된 카드 일러스트레이션 등 그래픽 에셋은 AI를 통해 본 프로젝트만을 위해 새롭게 생성된 리소스입니다.
+- **소스 코드 (Source Code)**: 본 저장소의 모든 자체 작성 소스 코드는 [**MIT License**](LICENSE)에 따라 배포됩니다. 출처 및 저작권 표시를 유지하는 조건으로 자유롭게 사용·수정·복제·배포할 수 있습니다.
+- **게임 규칙 및 상표 (Game Concept & Trademark)**: 본 프로젝트는 보드게임 **'달무티(The Great Dalmuti)'**의 규칙을 바탕으로 제작된 비상업적 팬 메이드 작품입니다. 원작의 게임 아이디어, 명칭, 상표 및 규칙에 대한 권리는 원작자 **Richard Garfield** 및 원작 퍼블리셔(Amigo 등)에 있습니다. 본 코드를 영리·상업적 서비스로 운영할 경우 원작자의 권리를 침해할 수 있으므로 비상업적 용도로만 활용해 주세요.
+- **그래픽 에셋 (Artwork)**: `public/assets/cards/` 내 카드 일러스트레이션은 본 프로젝트만을 위해 AI로 생성된 비상업적 에셋입니다.
