@@ -1,4 +1,5 @@
 import { initializeApp } from "firebase/app";
+import { getAuth, onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { getDatabase } from "firebase/database";
 
 const databaseURL =
@@ -18,4 +19,40 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+export const auth = getAuth(app);
 export const db = getDatabase(app);
+
+let authPromise = null;
+
+export function ensureAnonymousAuth() {
+  if (auth.currentUser) {
+    return Promise.resolve(auth.currentUser.uid);
+  }
+  if (!authPromise) {
+    authPromise = new Promise((resolve, reject) => {
+      const unsubscribe = onAuthStateChanged(
+        auth,
+        async user => {
+          unsubscribe();
+          if (user) {
+            resolve(user.uid);
+            return;
+          }
+          try {
+            const cred = await signInAnonymously(auth);
+            resolve(cred.user.uid);
+          } catch (err) {
+            authPromise = null;
+            reject(err);
+          }
+        },
+        err => {
+          unsubscribe();
+          authPromise = null;
+          reject(err);
+        }
+      );
+    });
+  }
+  return authPromise;
+}

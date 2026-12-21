@@ -1,11 +1,11 @@
 import { formatCardLabel } from '../../gameLogic';
 
-export default function TaxResult({ roomData, isHost, startGame, nickname }) {
+export default function TaxResult({ roomData, myTaxReceipt, isHost, startGame }) {
   const result = roomData.taxState?.result;
   if (!result) return null;
 
-  const isKingOrPeasant = nickname === result.dalmutiName || nickname === result.peasantName;
-  const isNobleOrLesser = nickname === result.nobleName || nickname === result.lesserPeasantName;
+  const isKingPeasantReceipt = myTaxReceipt?.role === 'king_peasant';
+  const isNobleLesserReceipt = myTaxReceipt?.role === 'noble_lesser';
 
   return (
     <div className="waiting-room text-center">
@@ -33,10 +33,14 @@ export default function TaxResult({ roomData, isHost, startGame, nickname }) {
           <h4 style={{ marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>
             👑 왕 ({result.dalmutiName}) ↔ ⛏️ 노예 ({result.peasantName})
           </h4>
-          {isKingOrPeasant ? (
+          {isKingPeasantReceipt ? (
             <>
-              <p>왕이 하사한 카드: {(result.dalmutiCards || []).map(formatCardLabel).join(', ')}</p>
-              <p>대농노가 바친 카드: {(result.pBest || []).map(formatCardLabel).join(', ')}</p>
+              <p>
+                왕이 하사한 카드: {(myTaxReceipt.dalmutiCards || []).map(formatCardLabel).join(', ')}
+              </p>
+              <p>
+                대농노가 바친 카드: {(myTaxReceipt.pBest || []).map(formatCardLabel).join(', ')}
+              </p>
             </>
           ) : (
             <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>
@@ -45,7 +49,7 @@ export default function TaxResult({ roomData, isHost, startGame, nickname }) {
           )}
         </div>
 
-        {result.nobleCards && result.nobleCards.length > 0 && (
+        {result.hasNobleTax && (
           <div
             style={{
               background: 'var(--card)',
@@ -59,10 +63,15 @@ export default function TaxResult({ roomData, isHost, startGame, nickname }) {
             <h4 style={{ marginBottom: '0.5rem', color: 'var(--text-secondary)' }}>
               💎 귀족 ({result.nobleName}) ↔ 🌾 평민 ({result.lesserPeasantName})
             </h4>
-            {isNobleOrLesser ? (
+            {isNobleLesserReceipt ? (
               <>
-                <p>귀족이 하사한 카드: {(result.nobleCards || []).map(formatCardLabel).join(', ')}</p>
-                <p>소농노가 바친 카드: {(result.lpBest || []).map(formatCardLabel).join(', ')}</p>
+                <p>
+                  귀족이 하사한 카드:{' '}
+                  {(myTaxReceipt.nobleCards || []).map(formatCardLabel).join(', ')}
+                </p>
+                <p>
+                  소농노가 바친 카드: {(myTaxReceipt.lpBest || []).map(formatCardLabel).join(', ')}
+                </p>
               </>
             ) : (
               <p style={{ color: 'var(--text-secondary)', fontStyle: 'italic' }}>

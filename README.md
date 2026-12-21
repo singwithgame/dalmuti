@@ -12,7 +12,8 @@
 
 ## ✨ 주요 기능
 
-- **실시간 멀티플레이 (4~8인)**: Firebase Realtime Database 트랜잭션 기반으로 정원 초과나 방 코드 충돌 없이 안정적인 실시간 게임 진행을 지원합니다.
+- **실시간 멀티플레이 (4~8인)**: Firebase Anonymous Auth + Realtime Database 트랜잭션 기반으로 정원 초과나 방 코드 충돌, 닉네임 사칭 없이 안정적인 실시간 게임 진행을 지원합니다.
+- **서버 수준 손패/세금 비공개 보호**: 각 플레이어의 손패(`roomHands/{roomId}/{uid}`)와 세금 교환 내역(`roomTax/{roomId}/receipts/{uid}`)을 Firebase 보안 규칙으로 격리해 네트워크 단에서 타인의 패 열람을 차단합니다.
 - **첫 라운드 무작위 자리 배치**: 첫 게임 시작 시 암호학적 난수(`crypto.getRandomValues`) 기반 셔플로 공정한 시작 순서를 배정합니다.
 - **비공개 세금 징수 & 혁명/대혁명**: 왕↔노예, 귀족↔평민 간 카드 교환을 자동화하고 당사자만 교환 내역을 확인할 수 있습니다. 조커(어릿광대) 2장 보유 시 혁명/대혁명 발동과 방장의 지연 강제 진행을 지원합니다.
 - **편의성 & 안정성**: 트릭 단위 자동 패스 스위치, 중도 퇴장 시 방장 권한 자동 위임 및 턴 복구, 동일 브라우저 세션 토큰 기반 재접속을 지원합니다.
@@ -22,7 +23,7 @@
 ## 🛠️ 기술 스택
 
 - **Frontend**: React 19, Vite 8, Vanilla CSS
-- **Database**: Firebase Realtime Database
+- **Backend / Auth**: Firebase Realtime Database, Firebase Authentication (Anonymous)
 - **Linting**: oxlint
 - **Deployment**: GitHub Actions → GitHub Pages
 
@@ -41,15 +42,17 @@
 
 누구나 저장소를 클론(Clone) 또는 포크(Fork)하여 자신의 Firebase Realtime Database와 연동해 독립된 달무티 서버를 운영할 수 있습니다.
 
-### 1단계: Firebase 프로젝트 및 규칙 설정
+### 1단계: Firebase 프로젝트, 인증 및 규칙 설정
 
 1. [Firebase Console](https://console.firebase.google.com/)에서 새 프로젝트를 생성합니다.
 2. **빌드 > Realtime Database**를 생성합니다 (예: `asia-southeast1` 등 가까운 리전 선택).
-3. **규칙(Rules)** 탭에 이 저장소의 [`database.rules.json`](database.rules.json) 내용을 복사해 게시하거나 Firebase CLI로 배포합니다:
+3. 이 저장소의 [`firebase.json`](firebase.json)과 [`database.rules.json`](database.rules.json)을 사용해 **익명 로그인(Anonymous Auth)**과 **데이터베이스 보안 규칙**을 한 번에 배포합니다:
    ```bash
-   npx firebase-tools deploy --only database --project <YOUR_PROJECT_ID>
+   npx firebase-tools deploy --only auth,database --project <YOUR_PROJECT_ID>
    ```
-   - `rooms/$roomId`: 6자리 숫자 방 코드 검증, 유효 상태 검증, 활성 방 무단 삭제 방지
+   - `auth.providers.anonymous`: 별도 회원가입 없이 모든 플레이어에게 고유 UID를 자동 발급
+   - `rooms/$roomId`: 6자리 숫자 방 코드 검증, `uid` 소유권 고정(사칭 방지), 활성 방 무단 삭제 차단
+   - `roomHands/$roomId/$uid`, `roomTax/$roomId/receipts/$uid`: 본인 UID만 읽을 수 있는 비공개 손패·세금 영수증 격리
    - `history/$recordId`: 기존 기록 덮어쓰기·삭제가 불가능한 **Append-only** 정책 및 `timestamp` 인덱싱
 4. **프로젝트 설정 > 일반 > 내 앱**에서 웹 앱(`</>`)을 등록하고 Firebase 구성 값을 확인합니다.
 
@@ -98,8 +101,8 @@ npm run build
 *(저장소 이름이 `dalmuti`가 아닌 경우 [`vite.config.js`](vite.config.js)의 `base` 경로를 `/<저장소이름>/`으로 변경해주세요.)*
 
 ### 🔒 보안 참고 사항
-- 본 앱은 지인 간 간편 입장을 우선하여 별도 회원가입 없이 동작합니다. `VITE_ROOM_PASSWORD`는 프런트엔드 편의용 잠금장치이며, 클라이언트 번들에 포함되므로 민감한 개인 비밀번호를 재사용하지 마세요.
-- 불특정 다수에게 공개 운영하며 상대방 손패 열람까지 원천 차단하려면 Firebase Console에서 **Authentication(익명 로그인)**을 활성화하고, 손패 경로를 사용자 UID별로 분리하는 것을 권장합니다.
+- 모든 플레이어는 백그라운드 **Firebase Anonymous Auth**로 자동 인증되며, 손패(`roomHands`)와 세금 교환 영수증(`roomTax/receipts`)은 본인 UID만 읽을 수 있도록 서버 규칙으로 보호됩니다. (단, 별도 게임 서버 없이 방장 브라우저가 딜러 역할을 수행하므로 방장은 패 분배 및 세금 정산 권한을 가집니다.)
+- `VITE_ROOM_PASSWORD`는 방 생성 및 기록 조회용 프런트엔드 편의 잠금장치이며 클라이언트 번들에 포함되므로, 민감한 개인 비밀번호를 재사용하지 마세요.
 
 ---
 

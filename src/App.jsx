@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import './index.css';
-import { db } from './firebase';
+import { db, ensureAnonymousAuth } from './firebase';
 import {
   ref,
   get,
@@ -18,18 +18,6 @@ import HistoryModal from './components/HistoryModal';
 const CLEANUP_INTERVAL_MS = 12 * 60 * 60 * 1000;
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-function getOrCreateSessionToken() {
-  let token = localStorage.getItem('dalmuti_session_token');
-  if (!token) {
-    token =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    localStorage.setItem('dalmuti_session_token', token);
-  }
-  return token;
-}
-
 function generateRoomCode() {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
     const arr = new Uint32Array(1);
@@ -40,6 +28,7 @@ function generateRoomCode() {
 }
 
 function App() {
+  const [uid, setUid] = useState(null);
   const [nickname, setNickname] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [isJoined, setIsJoined] = useState(false);
@@ -51,67 +40,83 @@ function App() {
   const [modalPassword, setModalPassword] = useState('');
 
   useEffect(() => {
-    const lastCleanup = Number(localStorage.getItem('dalmuti_last_cleanup') || 0);
-    const now = Date.now();
-    if (now - lastCleanup < CLEANUP_INTERVAL_MS) return;
+    let active = true;
 
-    const cleanupOldRooms = async () => {
+    const initSession = async () => {
       try {
-        localStorage.setItem('dalmuti_last_cleanup', String(now));
-        const snapshot = await get(
-          query(ref(db, 'rooms'), orderByChild('createdAt'), endAt(now - ONE_WEEK_MS))
-        );
-        if (snapshot.exists()) {
-          const rooms = snapshot.val();
-          const removals = Object.keys(rooms)
-            .filter(roomId => {
-              const createdAt = rooms[roomId]?.createdAt;
-              return createdAt && now - createdAt > ONE_WEEK_MS;
+        const userUid = await ensureAnonymousAuth();
+        if (!active) return;
+        setUid(userUid);
+
+        // 오래된 방 정리 (브라우저당 12시간에 1회)
+        const lastCleanup = Number(localStorage.getItem('dalmuti_last_cleanup') || 0);
+        const now = Date.now();
+        if (now - lastCleanup >= CLEANUP_INTERVAL_MS) {
+          localStorage.setItem('dalmuti_last_cleanup', String(now));
+          get(query(ref(db, 'rooms'), orderByChild('createdAt'), endAt(now - ONE_WEEK_MS)))
+            .then(snapshot => {
+              if (!snapshot.exists()) return;
+              const rooms = snapshot.val();
+              const cleanupTasks = Object.keys(rooms)
+                .filter(roomId => {
+                  const createdAt = rooms[roomId]?.createdAt;
+                  return createdAt && now - createdAt > ONE_WEEK_MS;
+                })
+                .map(async roomId => {
+                  await remove(ref(db, `rooms/${roomId}`));
+                  await Promise.allSettled([
+                    remove(ref(db, `roomHands/${roomId}`)),
+                    remove(ref(db, `roomTax/${roomId}`))
+                  ]);
+                });
+              return Promise.allSettled(cleanupTasks);
             })
-            .map(roomId => remove(ref(db, `rooms/${roomId}`)));
-          await Promise.allSettled(removals);
+            .catch(e => {
+              console.error('Failed to cleanup old rooms', e);
+            });
         }
-      } catch (e) {
-        console.error('Failed to cleanup old rooms', e);
-      }
-    };
-    cleanupOldRooms();
-  }, []);
 
-  useEffect(() => {
-    const checkReconnect = async () => {
-      const savedNickname = localStorage.getItem('dalmuti_nickname');
-      const savedRoom = localStorage.getItem('dalmuti_roomCode');
-      const sessionToken = getOrCreateSessionToken();
+        // 기존 세션 자동 재접속 확인
+        const savedNickname = localStorage.getItem('dalmuti_nickname');
+        const savedRoom = localStorage.getItem('dalmuti_roomCode');
 
-      if (savedNickname && savedRoom) {
-        try {
-          const snapshot = await get(child(ref(db), `rooms/${savedRoom}`));
-          if (snapshot.exists()) {
-            const roomData = snapshot.val();
-            const existingPlayer = roomData.players?.[savedNickname];
-            const tokenMatches =
-              !existingPlayer?.sessionToken || existingPlayer.sessionToken === sessionToken;
-            if (existingPlayer && tokenMatches) {
-              setNickname(savedNickname);
-              setRoomCode(savedRoom);
-              setIsJoined(true);
+        if (savedNickname && savedRoom) {
+          try {
+            const snapshot = await get(child(ref(db), `rooms/${savedRoom}`));
+            if (snapshot.exists()) {
+              const roomData = snapshot.val();
+              const existingPlayer = roomData.players?.[savedNickname];
+              const uidMatches = !existingPlayer?.uid || existingPlayer.uid === userUid;
+              if (existingPlayer && uidMatches) {
+                setNickname(savedNickname);
+                setRoomCode(savedRoom);
+                setIsJoined(true);
+              } else {
+                localStorage.removeItem('dalmuti_nickname');
+                localStorage.removeItem('dalmuti_roomCode');
+              }
             } else {
               localStorage.removeItem('dalmuti_nickname');
               localStorage.removeItem('dalmuti_roomCode');
             }
-          } else {
-            localStorage.removeItem('dalmuti_nickname');
-            localStorage.removeItem('dalmuti_roomCode');
+          } catch (err) {
+            console.error('Reconnect failed', err);
           }
-        } catch (err) {
-          console.error('Reconnect failed', err);
         }
+      } catch (err) {
+        console.error('Anonymous auth failed', err);
+        if (active) {
+          setError('서버 인증에 실패했습니다. 잠시 후 새로고침해주세요.');
+        }
+      } finally {
+        if (active) setIsChecking(false);
       }
-      setIsChecking(false);
     };
 
-    checkReconnect();
+    initSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -166,20 +171,23 @@ function App() {
 
     setShowCreateModal(false);
     const cleanName = check.value;
-    const sessionToken = getOrCreateSessionToken();
 
     try {
+      const currentUid = uid || (await ensureAnonymousAuth());
+      if (!uid) setUid(currentUid);
+
       let createdCode = null;
       for (let attempt = 0; attempt < 5; attempt++) {
         const candidateCode = generateRoomCode();
         const roomRef = ref(db, `rooms/${candidateCode}`);
         const txResult = await runTransaction(roomRef, current => {
-          if (current !== null) return; // 이미 존재하는 방 코드는 덮어쓰지 않고 중단
+          if (current !== null) return;
           return {
             status: 'waiting',
+            hostUid: currentUid,
             createdAt: Date.now(),
             players: {
-              [cleanName]: { isHost: true, isReady: true, sessionToken }
+              [cleanName]: { uid: currentUid, isHost: true, isReady: true, cardCount: 0 }
             }
           };
         });
@@ -223,33 +231,39 @@ function App() {
     }
 
     const cleanName = check.value;
-    const sessionToken = getOrCreateSessionToken();
 
     try {
-      let abortReason = '';
+      const currentUid = uid || (await ensureAnonymousAuth());
+      if (!uid) setUid(currentUid);
+
       const roomRef = ref(db, `rooms/${roomCode}`);
+      const initialSnap = await get(roomRef);
+      if (!initialSnap.exists()) {
+        setError('존재하지 않는 방입니다.');
+        return;
+      }
+
+      let abortReason = '';
       const txResult = await runTransaction(roomRef, current => {
-        if (!current) {
-          abortReason = '존재하지 않는 방입니다.';
-          return;
+        if (current === null) {
+          return current; // 로컬 캐시 미존재 시 서버 최신값으로 재시도
         }
 
         const players = current.players || {};
         const existingPlayer = players[cleanName];
 
         if (existingPlayer) {
-          if (existingPlayer.sessionToken && existingPlayer.sessionToken !== sessionToken) {
+          if (existingPlayer.uid && existingPlayer.uid !== currentUid) {
             abortReason = '이미 다른 사용자가 사용 중인 닉네임입니다.';
             return;
           }
-          // 기존 플레이어 재접속 (세션 토큰 보강)
           return {
             ...current,
             players: {
               ...players,
               [cleanName]: {
                 ...existingPlayer,
-                sessionToken: existingPlayer.sessionToken || sessionToken
+                uid: existingPlayer.uid || currentUid
               }
             }
           };
@@ -269,13 +283,13 @@ function App() {
           ...current,
           players: {
             ...players,
-            [cleanName]: { isHost: false, isReady: false, sessionToken }
+            [cleanName]: { uid: currentUid, isHost: false, isReady: false, cardCount: 0 }
           }
         };
       });
 
-      if (!txResult.committed) {
-        setError(abortReason || '방 입장에 실패했습니다.');
+      if (!txResult.committed || !txResult.snapshot.exists()) {
+        setError(abortReason || '존재하지 않는 방이거나 입장에 실패했습니다.');
         return;
       }
 
@@ -299,8 +313,8 @@ function App() {
     );
   }
 
-  if (isJoined) {
-    return <GameBoard roomCode={roomCode} nickname={nickname} onLeave={handleLeave} />;
+  if (isJoined && uid) {
+    return <GameBoard roomCode={roomCode} nickname={nickname} uid={uid} onLeave={handleLeave} />;
   }
 
   return (
@@ -334,7 +348,7 @@ function App() {
             type="text"
             id="nickname"
             className="input"
-            placeholder="사용할 이름을 입력하세요 (최대 20자)"
+            placeholder="닉네임 입력 (최대 20자)"
             value={nickname}
             maxLength={20}
             autoComplete="nickname"

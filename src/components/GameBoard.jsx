@@ -5,7 +5,7 @@ import TaxPhase from './game/TaxPhase';
 import TaxResult from './game/TaxResult';
 import RoundOver from './game/RoundOver';
 import { db } from '../firebase';
-import { ref, onValue, update, push, remove } from 'firebase/database';
+import { ref, onValue, update, set, get, push, remove } from 'firebase/database';
 import {
   generateDeck,
   shuffleDeck,
@@ -20,9 +20,15 @@ import {
 const EMPTY_ARRAY = [];
 const EMPTY_OBJECT = {};
 
-export default function GameBoard({ roomCode, nickname, onLeave }) {
+export default function GameBoard({ roomCode, nickname, uid, onLeave }) {
   const [roomData, setRoomData] = useState(null);
+  const [myPrivateHand, setMyPrivateHand] = useState(EMPTY_ARRAY);
+  const [myTaxReceipt, setMyTaxReceipt] = useState(null);
+  const [pendingRevolutionHolders, setPendingRevolutionHolders] = useState(EMPTY_ARRAY);
+
   const isSubmittingRef = useRef(false);
+  const isResolvingTaxRef = useRef(false);
+  const savedHistoryRoundRef = useRef(null);
 
   const selectionScopeKey = `${roomData?.status ?? ''}-${roomData?.round ?? 0}`;
   const [selectionState, setSelectionState] = useState({
@@ -43,6 +49,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
   const [autoPassKey, setAutoPassKey] = useState(null);
   const autoPassTrick = autoPassKey === trickResetKey;
 
+  // 1. 공개 방 상태 구독
   useEffect(() => {
     const roomRef = ref(db, `rooms/${roomCode}`);
     const unsubscribe = onValue(roomRef, snapshot => {
@@ -55,138 +62,255 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     return () => unsubscribe();
   }, [roomCode, onLeave]);
 
-  // 세금 교환 및 혁명 처리 (방장만 계산하여 업데이트)
+  // 2. 내 비공개 손패 구독 (Firebase 보안 규칙으로 타인 열람 차단)
   useEffect(() => {
-    if (roomData?.status !== 'taxing' || !roomData.players?.[nickname]?.isHost) {
+    if (!uid) return;
+    const handRef = ref(db, `roomHands/${roomCode}/${uid}`);
+    const unsubscribe = onValue(handRef, snapshot => {
+      if (snapshot.exists()) {
+        const val = snapshot.val();
+        setMyPrivateHand(Array.isArray(val) ? val : EMPTY_ARRAY);
+      } else {
+        setMyPrivateHand(EMPTY_ARRAY);
+      }
+    });
+    return () => unsubscribe();
+  }, [roomCode, uid]);
+
+  // 3. 내 비공개 세금 교환 영수증 구독 (당사자에게만 전송)
+  useEffect(() => {
+    if (!uid) return;
+    const receiptRef = ref(db, `roomTax/${roomCode}/receipts/${uid}`);
+    const unsubscribe = onValue(receiptRef, snapshot => {
+      setMyTaxReceipt(snapshot.exists() ? snapshot.val() : null);
+    });
+    return () => unsubscribe();
+  }, [roomCode, uid]);
+
+  const players = roomData?.players || EMPTY_OBJECT;
+  const me = players[nickname];
+  const isHost = Boolean(me?.isHost || roomData?.hostUid === uid);
+  const myHand = myPrivateHand;
+  const centerCards = roomData?.centerCards || null;
+  const finishedPlayers = roomData?.finishedPlayers || EMPTY_ARRAY;
+  const passedPlayers = roomData?.passedPlayers || EMPTY_ARRAY;
+
+  // 4. 세금 교환 및 혁명 처리 (방장 전용: 비공개 손패 & 세금 선택 읽어서 교환 후 당사자 영수증 발급)
+  useEffect(() => {
+    if (roomData?.status !== 'taxing' || !isHost) {
       return;
     }
 
     const taxState = roomData.taxState;
     const ranks = roomData.ranks;
 
-    if (taxState?.completed) return;
+    if (taxState?.completed || taxState?.revolution) return;
 
     if (!ranks || ranks.length < 4) {
       update(ref(db, `rooms/${roomCode}`), {
         status: 'playing',
-        currentTurn: ranks ? ranks[0] : Object.keys(roomData.players)[0],
+        currentTurn: ranks ? ranks[0] : Object.keys(players)[0],
         taxState: null
       });
       return;
     }
 
-    if (taxState?.revolution) {
-      return;
-    }
+    let cancelled = false;
 
-    const dalmutiReady = taxState?.dalmutiCards !== undefined;
-    const nobleReady = taxState?.nobleCards !== undefined;
+    const processTaxPhase = async () => {
+      try {
+        const handsSnap = await get(ref(db, `roomHands/${roomCode}`));
+        if (cancelled) return;
+        const allHands = handsSnap.exists() ? handsSnap.val() : {};
 
-    if (!dalmutiReady || !nobleReady) return;
+        const jesterHolders = Object.entries(players)
+          .filter(([, p]) => {
+            const h = p?.uid ? allHands[p.uid] : null;
+            return Array.isArray(h) && h.filter(c => c === 13).length >= 2;
+          })
+          .map(([name]) => name);
 
-    const playersWithJesters = Object.entries(roomData.players)
-      .filter(([, p]) => Array.isArray(p.hand) && p.hand.filter(c => c === 13).length >= 2)
-      .map(([name]) => name);
+        const pending = jesterHolders.filter(name => !taxState?.revolutionPassedBy?.includes(name));
+        setPendingRevolutionHolders(pending);
 
-    const allRevolutionPassed = playersWithJesters.every(name =>
-      taxState.revolutionPassedBy?.includes(name)
-    );
+        const dalmutiReady = Boolean(taxState?.dalmutiReady);
+        const nobleReady = Boolean(taxState?.nobleReady);
 
-    if (!allRevolutionPassed) {
-      return;
-    }
+        if (!dalmutiReady || !nobleReady || pending.length > 0 || isResolvingTaxRef.current) {
+          return;
+        }
 
-    const dalmutiName = ranks[0];
-    const nobleName = ranks[1];
-    const lesserPeasantName = ranks[ranks.length - 2];
-    const peasantName = ranks[ranks.length - 1];
+        isResolvingTaxRef.current = true;
+        try {
+          const selectionsSnap = await get(ref(db, `roomTax/${roomCode}/selections`));
+          if (cancelled) return;
+          const selections = selectionsSnap.exists() ? selectionsSnap.val() : {};
 
-    const dalmutiPlayer = roomData.players[dalmutiName];
-    const noblePlayer = roomData.players[nobleName];
-    const lesserPeasantPlayer = roomData.players[lesserPeasantName];
-    const peasantPlayer = roomData.players[peasantName];
+          const dalmutiName = ranks[0];
+          const nobleName = ranks[1];
+          const lesserPeasantName = ranks[ranks.length - 2];
+          const peasantName = ranks[ranks.length - 1];
 
-    // 세금 당사자 중 중도 퇴장자가 있는 경우 크래시 방지 및 즉시 진행
+          const dalmutiUid = players[dalmutiName]?.uid;
+          const nobleUid = players[nobleName]?.uid;
+          const lesserPeasantUid = players[lesserPeasantName]?.uid;
+          const peasantUid = players[peasantName]?.uid;
+
+          const dalmutiCards = dalmutiUid ? selections[dalmutiUid] : null;
+          const nobleCards = nobleUid ? selections[nobleUid] : null;
+
+          const dalmutiHandRaw = dalmutiUid ? allHands[dalmutiUid] : null;
+          const nobleHandRaw = nobleUid ? allHands[nobleUid] : null;
+          const lesserPeasantHandRaw = lesserPeasantUid ? allHands[lesserPeasantUid] : null;
+          const peasantHandRaw = peasantUid ? allHands[peasantUid] : null;
+
+          if (
+            !Array.isArray(dalmutiCards) ||
+            !Array.isArray(nobleCards) ||
+            !Array.isArray(dalmutiHandRaw) ||
+            !Array.isArray(nobleHandRaw) ||
+            !Array.isArray(lesserPeasantHandRaw) ||
+            !Array.isArray(peasantHandRaw)
+          ) {
+            const firstActive = ranks.find(name => players[name]) || Object.keys(players)[0];
+            await update(ref(db, `rooms/${roomCode}`), {
+              status: 'playing',
+              currentTurn: firstActive,
+              taxState: null
+            });
+            return;
+          }
+
+          const dalmutiHand = [...dalmutiHandRaw];
+          const nobleHand = [...nobleHandRaw];
+          const lesserPeasantHand = [...lesserPeasantHandRaw];
+          const peasantHand = [...peasantHandRaw];
+
+          dalmutiCards.forEach(c => {
+            const idx = dalmutiHand.indexOf(c);
+            if (idx > -1) dalmutiHand.splice(idx, 1);
+          });
+          nobleCards.forEach(c => {
+            const idx = nobleHand.indexOf(c);
+            if (idx > -1) nobleHand.splice(idx, 1);
+          });
+
+          peasantHand.sort((a, b) => a - b);
+          const pBest = peasantHand.splice(0, 2);
+
+          lesserPeasantHand.sort((a, b) => a - b);
+          const lpBest = lesserPeasantHand.splice(0, 1);
+
+          dalmutiHand.push(...pBest);
+          dalmutiHand.sort((a, b) => a - b);
+
+          nobleHand.push(...lpBest);
+          nobleHand.sort((a, b) => a - b);
+
+          peasantHand.push(...dalmutiCards);
+          peasantHand.sort((a, b) => a - b);
+
+          lesserPeasantHand.push(...nobleCards);
+          lesserPeasantHand.sort((a, b) => a - b);
+
+          await update(ref(db, `roomHands/${roomCode}`), {
+            [dalmutiUid]: dalmutiHand,
+            [nobleUid]: nobleHand,
+            [lesserPeasantUid]: lesserPeasantHand,
+            [peasantUid]: peasantHand
+          });
+
+          const kingReceipt = { role: 'king_peasant', dalmutiCards, pBest };
+          const nobleReceipt = { role: 'noble_lesser', nobleCards, lpBest };
+
+          await update(ref(db, `roomTax/${roomCode}`), {
+            [`receipts/${dalmutiUid}`]: kingReceipt,
+            [`receipts/${peasantUid}`]: kingReceipt,
+            [`receipts/${nobleUid}`]: nobleReceipt,
+            [`receipts/${lesserPeasantUid}`]: nobleReceipt,
+            roundTaxes: {
+              dalmutiCards,
+              nobleCards,
+              pBest,
+              lpBest
+            }
+          });
+
+          await update(ref(db, `rooms/${roomCode}`), {
+            status: 'tax_result',
+            currentTurn: ranks[0],
+            'taxState/completed': true,
+            'taxState/result': {
+              dalmutiName,
+              nobleName,
+              peasantName,
+              lesserPeasantName,
+              hasNobleTax: nobleCards.length > 0
+            },
+            [`players/${dalmutiName}/cardCount`]: dalmutiHand.length,
+            [`players/${nobleName}/cardCount`]: nobleHand.length,
+            [`players/${lesserPeasantName}/cardCount`]: lesserPeasantHand.length,
+            [`players/${peasantName}/cardCount`]: peasantHand.length
+          });
+        } finally {
+          isResolvingTaxRef.current = false;
+        }
+      } catch (err) {
+        console.error('Failed to process tax phase', err);
+      }
+    };
+
+    processTaxPhase();
+    return () => {
+      cancelled = true;
+    };
+  }, [roomData?.status, roomData?.taxState, roomData?.ranks, players, isHost, roomCode]);
+
+  // 5. 라운드 종료 시 방장이 비공개 세금 로그를 합쳐 history에 1회 저장
+  useEffect(() => {
     if (
-      !Array.isArray(dalmutiPlayer?.hand) ||
-      !Array.isArray(noblePlayer?.hand) ||
-      !Array.isArray(lesserPeasantPlayer?.hand) ||
-      !Array.isArray(peasantPlayer?.hand)
+      roomData?.status !== 'round_over' ||
+      !isHost ||
+      roomData?.historySaved !== false ||
+      !roomData?.currentRoundLog
     ) {
-      const firstActive = ranks.find(name => roomData.players[name]) || Object.keys(roomData.players)[0];
-      update(ref(db, `rooms/${roomCode}`), {
-        status: 'playing',
-        currentTurn: firstActive,
-        taxState: null
-      });
       return;
     }
 
-    const dalmutiHand = [...dalmutiPlayer.hand];
-    const nobleHand = [...noblePlayer.hand];
-    const lesserPeasantHand = [...lesserPeasantPlayer.hand];
-    const peasantHand = [...peasantPlayer.hand];
+    const roundKey = `${roomCode}-${roomData.round || 1}`;
+    if (savedHistoryRoundRef.current === roundKey) return;
+    savedHistoryRoundRef.current = roundKey;
 
-    taxState.dalmutiCards.forEach(c => {
-      const idx = dalmutiHand.indexOf(c);
-      if (idx > -1) dalmutiHand.splice(idx, 1);
-    });
-    taxState.nobleCards.forEach(c => {
-      const idx = nobleHand.indexOf(c);
-      if (idx > -1) nobleHand.splice(idx, 1);
-    });
+    const persistHistory = async () => {
+      try {
+        const taxSnap = await get(ref(db, `roomTax/${roomCode}/roundTaxes`));
+        const taxes = taxSnap.exists() ? taxSnap.val() : null;
+        const log = {
+          ...roomData.currentRoundLog,
+          ...(taxes ? { taxes } : {}),
+          finalRanks: roomData.ranks || EMPTY_ARRAY,
+          timestamp: Date.now()
+        };
+        await push(ref(db, 'history'), log);
+        await update(ref(db, `rooms/${roomCode}`), { historySaved: true });
+      } catch (err) {
+        savedHistoryRoundRef.current = null;
+        console.error('Failed to persist round history', err);
+      }
+    };
 
-    peasantHand.sort((a, b) => a - b);
-    const pBest = peasantHand.splice(0, 2);
+    persistHistory();
+  }, [
+    roomData?.status,
+    roomData?.historySaved,
+    roomData?.currentRoundLog,
+    roomData?.ranks,
+    roomData?.round,
+    isHost,
+    roomCode
+  ]);
 
-    lesserPeasantHand.sort((a, b) => a - b);
-    const lpBest = lesserPeasantHand.splice(0, 1);
-
-    dalmutiHand.push(...pBest);
-    dalmutiHand.sort((a, b) => a - b);
-
-    nobleHand.push(...lpBest);
-    nobleHand.sort((a, b) => a - b);
-
-    peasantHand.push(...taxState.dalmutiCards);
-    peasantHand.sort((a, b) => a - b);
-
-    lesserPeasantHand.push(...taxState.nobleCards);
-    lesserPeasantHand.sort((a, b) => a - b);
-
-    update(ref(db, `rooms/${roomCode}`), {
-      status: 'tax_result',
-      currentTurn: ranks[0],
-      'taxState/completed': true,
-      'taxState/result': {
-        dalmutiCards: taxState.dalmutiCards,
-        nobleCards: taxState.nobleCards,
-        pBest,
-        lpBest,
-        dalmutiName,
-        nobleName,
-        peasantName,
-        lesserPeasantName
-      },
-      'currentRoundLog/taxes/dalmutiCards': taxState.dalmutiCards,
-      'currentRoundLog/taxes/nobleCards': taxState.nobleCards,
-      'currentRoundLog/taxes/pBest': pBest,
-      'currentRoundLog/taxes/lpBest': lpBest,
-      [`players/${dalmutiName}/hand`]: dalmutiHand,
-      [`players/${nobleName}/hand`]: nobleHand,
-      [`players/${lesserPeasantName}/hand`]: lesserPeasantHand,
-      [`players/${peasantName}/hand`]: peasantHand
-    });
-  }, [roomData?.status, roomData?.taxState, roomData?.players, roomData?.ranks, nickname, roomCode]);
-
-  const players = roomData?.players || EMPTY_OBJECT;
-  const me = players[nickname];
-  const myHand = me?.hand || EMPTY_ARRAY;
-  const centerCards = roomData?.centerCards || null;
-  const finishedPlayers = roomData?.finishedPlayers || EMPTY_ARRAY;
-  const passedPlayers = roomData?.passedPlayers || EMPTY_ARRAY;
-
-  // 앞사람이 카드를 내고 통과했더라도 트릭이 치워지기 전까지는 중앙 카드 규칙이 유지되어야 함
+  // 앞사람이 카드를 내고 통과했더라도 트릭이 치워지기 전까지는 중앙 카드 규칙 유지
   const isNewTrick = !centerCards || roomData?.lastPlayedBy === nickname;
   const effectiveCenterCards = isNewTrick ? null : centerCards;
 
@@ -240,7 +364,9 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
         const nextUpdates = { passedPlayers: newPassed };
 
         const lastPlayer = roomData?.lastPlayedBy;
-        const lastPlayerActive = Boolean(lastPlayer && players[lastPlayer] && !finishedPlayers.includes(lastPlayer));
+        const lastPlayerActive = Boolean(
+          lastPlayer && players[lastPlayer] && !finishedPlayers.includes(lastPlayer)
+        );
         const requiredPasses = lastPlayerActive ? activeCount - 1 : activeCount;
 
         if (newPassed.length >= requiredPasses) {
@@ -311,7 +437,6 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     );
   }
 
-  const isHost = Boolean(me?.isHost);
   const playerCount = Object.keys(players).length;
   const allReady = Object.values(players).every(p => p.isReady);
 
@@ -328,11 +453,11 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
 
     if (remainingPlayers.length === 0) {
       await remove(ref(db, `rooms/${roomCode}/players/${nickname}`));
-      try {
-        await remove(ref(db, `rooms/${roomCode}`));
-      } catch {
-        // 방 삭제 규칙 조건 미충족 시 무시하고 퇴장
-      }
+      await Promise.allSettled([
+        remove(ref(db, `rooms/${roomCode}`)),
+        remove(ref(db, `roomHands/${roomCode}`)),
+        remove(ref(db, `roomTax/${roomCode}`))
+      ]);
       onLeave();
       return;
     }
@@ -342,7 +467,11 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     };
 
     if (isHost) {
-      leaveUpdates[`players/${remainingPlayers[0]}/isHost`] = true;
+      const nextHostName = remainingPlayers[0];
+      leaveUpdates[`players/${nextHostName}/isHost`] = true;
+      if (players[nextHostName]?.uid) {
+        leaveUpdates.hostUid = players[nextHostName].uid;
+      }
     }
 
     if (roomData.status === 'playing') {
@@ -357,6 +486,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
         const finalRanks = [...nextFinished.filter(p => p !== nickname), ...remainingActive];
         leaveUpdates.status = 'round_over';
         leaveUpdates.ranks = finalRanks;
+        leaveUpdates.historySaved = false;
       } else if (currentTurnPlayer === nickname) {
         const nextTurn = getNextPlayer(nickname, orderedPlayers, passedPlayers, nextFinished);
         if (nextTurn) {
@@ -371,6 +501,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
       }
     }
 
+    await remove(ref(db, `roomHands/${roomCode}/${uid}`)).catch(() => {});
     await update(ref(db, `rooms/${roomCode}`), leaveUpdates);
     onLeave();
   };
@@ -381,7 +512,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     });
   };
 
-  const startGame = () => {
+  const startGame = async () => {
     const deck = shuffleDeck(generateDeck());
     const presentNames = Object.keys(players);
     const isFirstGame = !roomData.ranks;
@@ -399,13 +530,25 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     const startPlayer = isFirstGame ? playerNames[0] : null;
     const canTax = !isFirstGame && playerNames.length >= 4;
 
+    const privateHandsMap = {};
+    playerNames.forEach(name => {
+      const targetUid = players[name]?.uid;
+      if (targetUid) {
+        privateHandsMap[targetUid] = hands[name];
+      }
+    });
+
+    await set(ref(db, `roomHands/${roomCode}`), privateHandsMap);
+    await remove(ref(db, `roomTax/${roomCode}`));
+
     const updates = {
       status: canTax ? 'taxing' : 'playing',
       centerCards: null,
       lastPlayedBy: null,
       passedPlayers: [],
       finishedPlayers: [],
-      trickId: Date.now()
+      trickId: Date.now(),
+      historySaved: null
     };
 
     if (isFirstGame) {
@@ -424,31 +567,30 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
       updates.currentRoundLog = {
         roomCode,
         initialRanks: playerNames,
-        taxes: null,
         revolution: null
       };
     } else {
       updates.ranks = playerNames;
       updates.round = (roomData.round || 1) + 1;
       updates.taxState = {
-        dalmutiCards: null,
-        nobleCards: null,
+        dalmutiReady: false,
+        nobleReady: false,
         revolution: false,
         revolutionBy: null
       };
       updates.currentRoundLog = {
         roomCode,
         initialRanks: playerNames,
-        taxes: null,
         revolution: null
       };
     }
 
     playerNames.forEach(name => {
-      updates[`players/${name}/hand`] = hands[name];
+      updates[`players/${name}/cardCount`] = hands[name].length;
     });
 
-    update(ref(db, `rooms/${roomCode}`), updates);
+    setPendingRevolutionHolders(EMPTY_ARRAY);
+    await update(ref(db, `rooms/${roomCode}`), updates);
   };
 
   const hasRevolution = myHand.filter(c => c === 13).length >= 2;
@@ -468,7 +610,6 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     const currentSelectedValues = selectedCards.map(i => myHand[i]);
     const currentNormalCards = currentSelectedValues.filter(c => c !== 13);
 
-    // 교차 선택 방지 (조커 제외, 단 세금 징수 단계는 예외)
     if (
       roomData.status !== 'taxing' &&
       currentNormalCards.length > 0 &&
@@ -531,7 +672,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
         },
         lastPlayedBy: nickname,
         passedPlayers: [],
-        [`players/${nickname}/hand`]: newHand,
+        [`players/${nickname}/cardCount`]: newHand.length,
         finishedPlayers: nextFinished
       };
 
@@ -539,20 +680,12 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
         if (activePlayers.length === 1) nextFinished.push(activePlayers[0]);
         nextUpdates.status = 'round_over';
         nextUpdates.ranks = nextFinished;
-
-        if (roomData.currentRoundLog) {
-          const historyRef = ref(db, 'history');
-          const log = {
-            ...roomData.currentRoundLog,
-            finalRanks: nextFinished,
-            timestamp: Date.now()
-          };
-          push(historyRef, log);
-        }
+        nextUpdates.historySaved = false;
       } else {
         nextUpdates.currentTurn = getNextPlayer(nickname, orderedPlayers, EMPTY_ARRAY, nextFinished);
       }
 
+      await set(ref(db, `roomHands/${roomCode}/${uid}`), newHand.length > 0 ? newHand : null);
       await update(ref(db, `rooms/${roomCode}`), nextUpdates);
       setSelectedCards(EMPTY_ARRAY);
     } finally {
@@ -571,7 +704,9 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
 
   const forceSkipRevolution = pendingNames => {
     if (!isHost || !pendingNames.length) return;
-    if (!window.confirm(`${pendingNames.join(', ')}님의 혁명 선택을 포기 처리하고 강제 진행할까요?`)) {
+    if (
+      !window.confirm(`${pendingNames.join(', ')}님의 혁명 선택을 포기 처리하고 강제 진행할까요?`)
+    ) {
       return;
     }
     const currentPassed = roomData.taxState?.revolutionPassedBy || [];
@@ -596,12 +731,13 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     });
   };
 
-  const applyRevolutionStart = () => {
+  const applyRevolutionStart = async () => {
     const newRanks = [...(roomData.ranks || [])];
     if (roomData.taxState?.revolution === 'greater') {
       newRanks.reverse();
     }
-    update(ref(db, `rooms/${roomCode}`), {
+    await remove(ref(db, `roomTax/${roomCode}`));
+    await update(ref(db, `rooms/${roomCode}`), {
       status: 'playing',
       currentTurn: newRanks[0],
       ranks: newRanks,
@@ -611,7 +747,15 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     });
   };
 
-  const giveTax = () => {
+  const startAfterTaxResult = async () => {
+    await Promise.allSettled([
+      remove(ref(db, `roomTax/${roomCode}/receipts`)),
+      remove(ref(db, `roomTax/${roomCode}/selections`))
+    ]);
+    await update(ref(db, `rooms/${roomCode}`), { status: 'playing', taxState: null });
+  };
+
+  const giveTax = async () => {
     if (isDalmuti && selectedCards.length !== 2) {
       alert('농노에게 줄 카드 2장을 선택해주세요.');
       return;
@@ -624,8 +768,10 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     if (!window.confirm('선택한 카드를 하사하시겠습니까?')) return;
 
     const selectedValues = selectedCards.map(idx => myHand[idx]);
-    const target = isDalmuti ? 'dalmutiCards' : 'nobleCards';
-    update(ref(db, `rooms/${roomCode}`), { [`taxState/${target}`]: selectedValues });
+    const readyKey = isDalmuti ? 'dalmutiReady' : 'nobleReady';
+
+    await set(ref(db, `roomTax/${roomCode}/selections/${uid}`), selectedValues);
+    await update(ref(db, `rooms/${roomCode}`), { [`taxState/${readyKey}`]: true });
     setSelectedCards(EMPTY_ARRAY);
   };
 
@@ -669,7 +815,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
     const isMe = oppName === nickname;
     const isOppTurn = oppName === currentTurnPlayer;
     const isOppFinished = finishedPlayers.includes(oppName);
-    const oppHandCount = players[oppName]?.hand?.length || 0;
+    const oppHandCount = isMe ? myHand.length : players[oppName]?.cardCount ?? 0;
 
     return (
       <div
@@ -726,6 +872,7 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
             isLesserPeasant={isLesserPeasant}
             selectedCards={selectedCards}
             groupedUnselected={groupedUnselected}
+            pendingRevolutionHolders={pendingRevolutionHolders}
             handleCardClick={handleCardClick}
             declareRevolution={declareRevolution}
             passRevolution={passRevolution}
@@ -738,11 +885,9 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
         {roomData.status === 'tax_result' && roomData.taxState?.result && (
           <TaxResult
             roomData={roomData}
+            myTaxReceipt={myTaxReceipt}
             isHost={isHost}
-            startGame={() =>
-              update(ref(db, `rooms/${roomCode}`), { status: 'playing', taxState: null })
-            }
-            nickname={nickname}
+            startGame={startAfterTaxResult}
           />
         )}
 
@@ -867,7 +1012,10 @@ export default function GameBoard({ roomCode, nickname, onLeave }) {
                         }
                         className="auto-pass-input"
                       />
-                      <span className={`toggle-switch ${autoPassTrick ? 'active' : ''}`} aria-hidden="true">
+                      <span
+                        className={`toggle-switch ${autoPassTrick ? 'active' : ''}`}
+                        aria-hidden="true"
+                      >
                         <span className="toggle-knob" />
                       </span>
                       <span>이번 트릭 계속 패스 (자동)</span>

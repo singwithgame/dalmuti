@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { db } from '../firebase';
+import { db, ensureAnonymousAuth } from '../firebase';
 import { ref, get, query, orderByChild, limitToLast } from 'firebase/database';
 import { formatCardLabel, getRankTitle } from '../gameLogic';
 
@@ -24,6 +24,7 @@ export default function HistoryModal({ onClose, password, setPassword }) {
   const loadHistoryPage = async limitCount => {
     setIsLoading(true);
     try {
+      await ensureAnonymousAuth();
       const historyQuery = query(
         ref(db, 'history'),
         orderByChild('timestamp'),

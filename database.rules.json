@@ -1,23 +1,53 @@
 {
   "rules": {
     "rooms": {
-      ".read": true,
+      ".read": "auth != null",
       ".indexOn": ["createdAt"],
       "$roomId": {
-        ".write": "$roomId.matches(/^[0-9]{6}$/) && (newData.exists() || !data.child('players').exists() || (data.child('createdAt').isNumber() && data.child('createdAt').val() < now - 604800000))",
-        ".validate": "newData.hasChildren(['status']) && newData.child('status').isString() && (newData.child('status').val() == 'waiting' || newData.child('status').val() == 'taxing' || newData.child('status').val() == 'tax_result' || newData.child('status').val() == 'playing' || newData.child('status').val() == 'round_over')",
+        ".write": "auth != null && $roomId.matches(/^[0-9]{6}$/) && (newData.exists() || !data.child('players').exists() || (data.child('createdAt').isNumber() && data.child('createdAt').val() < now - 604800000))",
+        ".validate": "newData.hasChildren(['status', 'hostUid']) && newData.child('status').isString() && (newData.child('status').val() == 'waiting' || newData.child('status').val() == 'taxing' || newData.child('status').val() == 'tax_result' || newData.child('status').val() == 'playing' || newData.child('status').val() == 'round_over') && newData.child('hostUid').isString()",
         "players": {
           "$playerName": {
-            ".validate": "$playerName.length >= 1 && $playerName.length <= 20"
+            ".validate": "$playerName.length >= 1 && $playerName.length <= 20",
+            "uid": {
+              ".validate": "newData.isString() && (!data.exists() ? newData.val() == auth.uid : newData.val() == data.val())"
+            }
+          }
+        }
+      }
+    },
+    "roomHands": {
+      "$roomId": {
+        ".read": "auth != null && root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid",
+        ".write": "auth != null && $roomId.matches(/^[0-9]{6}$/) && (root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid || !root.child('rooms/' + $roomId).exists())",
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid",
+          ".write": "auth != null && $roomId.matches(/^[0-9]{6}$/) && (auth.uid == $uid || root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid)"
+        }
+      }
+    },
+    "roomTax": {
+      "$roomId": {
+        ".read": "auth != null && root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid",
+        ".write": "auth != null && $roomId.matches(/^[0-9]{6}$/) && (root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid || !root.child('rooms/' + $roomId).exists())",
+        "selections": {
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid",
+            ".write": "auth != null && $roomId.matches(/^[0-9]{6}$/) && (auth.uid == $uid || root.child('rooms/' + $roomId + '/hostUid').val() == auth.uid)"
+          }
+        },
+        "receipts": {
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid"
           }
         }
       }
     },
     "history": {
-      ".read": true,
+      ".read": "auth != null",
       ".indexOn": ["timestamp"],
       "$recordId": {
-        ".write": "!data.exists()",
+        ".write": "auth != null && !data.exists()",
         ".validate": "newData.hasChildren(['roomCode', 'initialRanks', 'finalRanks', 'timestamp']) && newData.child('roomCode').isString() && newData.child('roomCode').val().matches(/^[0-9]{6}$/) && newData.child('timestamp').isNumber()"
       }
     },

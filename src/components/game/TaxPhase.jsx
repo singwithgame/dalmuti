@@ -13,6 +13,7 @@ export default function TaxPhase({
   isLesserPeasant,
   selectedCards,
   groupedUnselected,
+  pendingRevolutionHolders,
   handleCardClick,
   declareRevolution,
   passRevolution,
@@ -23,14 +24,9 @@ export default function TaxPhase({
   const taxState = roomData.taxState;
   const maxAllowed = isDalmuti ? 2 : isNoble ? 1 : 0;
   const canSelectTaxCards =
-    (!taxState?.dalmutiCards && isDalmuti) || (!taxState?.nobleCards && isNoble);
+    (!taxState?.dalmutiReady && isDalmuti) || (!taxState?.nobleReady && isNoble);
 
-  const pendingRevolutionHolders = Object.entries(roomData.players || {})
-    .filter(([, p]) => Array.isArray(p.hand) && p.hand.filter(c => c === 13).length >= 2)
-    .map(([name]) => name)
-    .filter(name => !taxState?.revolutionPassedBy?.includes(name));
-
-  const taxesSelected = Boolean(taxState?.dalmutiCards && taxState?.nobleCards);
+  const taxesSelected = Boolean(taxState?.dalmutiReady && taxState?.nobleReady);
 
   if (taxState?.revolution) {
     return (
@@ -94,7 +90,7 @@ export default function TaxPhase({
       )}
 
       {isDalmuti ? (
-        taxState?.dalmutiCards ? (
+        taxState?.dalmutiReady ? (
           <p>농노에게 하사할 카드를 전달했습니다. 다른 플레이어를 기다리는 중...</p>
         ) : (
           <div>
@@ -112,7 +108,7 @@ export default function TaxPhase({
           </div>
         )
       ) : isNoble ? (
-        taxState?.nobleCards ? (
+        taxState?.nobleReady ? (
           <p>소농노에게 하사할 카드를 전달했습니다. 다른 플레이어를 기다리는 중...</p>
         ) : (
           <div>
